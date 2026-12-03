@@ -147,7 +147,28 @@
   .badge.testing { background: var(--warn-bg); color: var(--warn); }
   .badge.unknown { background: var(--unk-bg); color: var(--unk); }
   .badge.missing-name { background: var(--unk-bg); color: var(--unk); }
+  .badge::before { content: ""; }
   .empty { text-align: center; padding: 46px 20px; color: var(--muted); }
+  .locate-row { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; background: var(--panel-2); }
+  .locate-row .lr-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .fdb-chip { background: #e0e7ff; color: #3730a3; border-radius: 6px; padding: 2px 9px; font-weight: 700; font-size: 12.5px; }
+  .fdb-chip.related { background: var(--brand); color: #fff; }
+  .vlan-note { font-size: 12.5px; color: #78350f; background: var(--warn-bg); border: 1px solid #fcd34d; border-radius: 8px; padding: 7px 10px; margin-bottom: 8px; }
+  .vlan-note.single { color: #14532d; background: var(--ok-bg); border-color: #86efac; }
+  .port-main { font-size: 15.5px; font-weight: 700; }
+  .port-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .recheck-line { font-size: 12px; color: #1e3a8a; margin-top: 6px; }
+  .row-note { font-size: 12px; color: #b91c1c; margin-top: 4px; }
+  .badge.unverifiable { background: var(--bad-bg); color: var(--bad); }
+  .badge.located { background: var(--ok-bg); color: var(--ok); }
+  .badge.port_unmapped { background: var(--warn-bg); color: var(--warn); }
+  .badge.located_other_fdb { background: var(--info-bg); color: #1e3a8a; }
+  .search-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .search-row input[type="text"] { flex: 1 1 160px; min-width: 0; padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; }
+  .search-row input[type="text"]:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(29,78,216,.15); }
+  select { padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; background: #fff; }
+  .summary-list { display: grid; gap: 6px; }
+  .summary-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 12.5px; }
   .empty .big { font-size: 34px; margin-bottom: 8px; }
   .meta-line { font-size: 12px; color: var(--muted); margin-top: 10px; word-break: break-all; }
   footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 26px; line-height: 1.8; }
@@ -174,7 +195,42 @@
     <!-- 左：控制 -->
     <div>
       <section class="card">
-        <h2><span class="num">1</span>盘点控制</h2>
+        <h2><span class="num">1</span>按 MAC 查端口</h2>
+        <label class="field" for="macInput">终端 MAC</label>
+        <div class="search-row">
+          <input id="macInput" type="text" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" spellcheck="false">
+        </div>
+        <label class="field" for="vlanSelect" style="margin-top:12px">待查 VLAN</label>
+        <div class="search-row">
+          <select id="vlanSelect"></select>
+          <button class="btn-ghost btn-small" id="refreshVlanBtn" type="button">刷新 VLAN</button>
+        </div>
+        <div class="hint" id="vlanHint">VLAN 列表来自 Q-BRIDGE-MIB dot1qVlanCurrentTable；同一张 FDB 被多个 VLAN 共用时会合并说明。</div>
+        <button class="btn-primary" id="locateBtn" type="button">查询端口</button>
+        <div class="hint" style="text-align:center;margin-top:8px">
+          读取 Q-BRIDGE 的 VLAN 归属与 MAC 学习记录，再用 BRIDGE-MIB 把桥端口换成 ifIndex 显示端口名。
+        </div>
+
+        <div class="faults">
+          <label class="check" id="rebindCheckWrap">
+            <input type="checkbox" id="simRebind">
+            <span>
+              <span class="t">模拟查询途中改绑 VLAN（不重启）</span>
+              <div class="d">把待查 VLAN 在第 6 个 GETBULK 到达时改绑到另一张 FDB；页面会在查询结束时重新核实受影响的位置。</div>
+            </span>
+          </label>
+          <label class="check" id="recheckDropWrap">
+            <input type="checkbox" id="simRecheckDrop">
+            <span>
+              <span class="t">模拟复核时设备没应答</span>
+              <div class="d">丢弃一次原 FDB 的定向复核 GET，验证“核实不了就标无法定位、其他位置照常显示”。</div>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">2</span>盘点控制</h2>
 
         <label class="field" for="capInput">样例回包大小上限（字节）</label>
         <div class="cap-row">
@@ -207,7 +263,7 @@
       </section>
 
       <section class="card">
-        <h2><span class="num">2</span>样例代理</h2>
+        <h2><span class="num">3</span>样例代理</h2>
         <div id="agentInfo" style="font-size:12.5px;color:#334155;line-height:1.9">加载中…</div>
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn-ghost btn-small" id="resetAgentBtn" type="button">恢复样例基线（复位）</button>
@@ -219,8 +275,22 @@
 
     <!-- 右：结果 + 表格 -->
     <div>
+      <section class="card" id="locateCard">
+        <h2><span class="num">4</span>定位结果</h2>
+        <div id="locateBanner" class="banner info hidden"></div>
+        <div id="locateStats" class="hidden">
+          <div class="stats">
+            <div class="stat"><div class="k">本次 SNMP 请求数</div><div class="v accent" id="lcRequests">–</div><div class="sub">GETBULK 翻页 + 定向复核 GET</div></div>
+            <div class="stat"><div class="k">GETBULK / GET</div><div class="v" id="lcBulkGet">–</div><div class="sub">翻页 / 定向核实</div></div>
+            <div class="stat"><div class="k">待查 VLAN 的 FDB</div><div class="v" id="lcFdb">–</div><div class="sub" id="lcFdbChange">–</div></div>
+            <div class="stat"><div class="k">耗时</div><div class="v" id="lcElapsed">–</div><div class="sub" id="lcLocId">–</div></div>
+          </div>
+        </div>
+        <div id="locateBody" class="hint">输入终端 MAC 并从下拉框选择待查 VLAN，点击「查询端口」。</div>
+      </section>
+
       <section class="card">
-        <h2><span class="num">3</span>本轮结果</h2>
+        <h2><span class="num">5</span>本轮结果</h2>
         <div id="runBanner" class="banner info hidden"></div>
         <div id="runStats" class="hidden">
           <div class="stats">
@@ -236,7 +306,7 @@
       </section>
 
       <section class="card">
-        <h2><span class="num">4</span>端口盘点（按 ifIndex 对齐）</h2>
+        <h2><span class="num">6</span>端口盘点（按 ifIndex 对齐）</h2>
         <div class="table-toolbar">
           <div class="filters">
             <button type="button" class="active" data-filter="all">全部</button>
@@ -272,6 +342,8 @@ const $ = (id) => document.getElementById(id);
 let currentFilter = "all";
 let lastState = null;
 let running = false;
+let locating = false;
+let vlansLoaded = false;
 
 function esc(s) {
   if (s === null || s === undefined) return "";
@@ -376,6 +448,165 @@ function renderInventory(state) {
     "　·　该轮请求数：" + esc(inv.request_count) +
     (inv.applied_cap ? "　·　回包上限：" + esc(inv.applied_cap) + "B" : "") +
     "　·　快照文件：" + esc(state.config && state.config.snapshot_file || "");
+}
+
+const STATUS_META = {
+  located: { title: "✅ 已定位", cls: "banner success" },
+  located_other_fdb: { title: "ℹ️ 待查 VLAN 的 FDB 无记录，其他 FDB 有记录", cls: "banner info" },
+  partial_unverified: { title: "⚠️ 部分无法定位", cls: "banner stale" },
+  unlocated: { title: "❌ 无法定位", cls: "banner error" },
+  no_record: { title: "📭 没有学习记录", cls: "banner stale" },
+  port_unmapped: { title: "🔀 桥端口对不上", cls: "banner stale" },
+  device_no_response: { title: "⏱️ 设备没应答", cls: "banner error" },
+  vlan_not_found: { title: "❓ 待查 VLAN 不存在", cls: "banner stale" },
+  bad_mac: { title: "✏️ MAC 格式不正确", cls: "banner error" },
+};
+
+function statusBadgeFor(status, text) {
+  return '<span class="badge ' + status + '">' + esc(text) + '</span>';
+}
+
+function renderLocate(data) {
+  const banner = $("locateBanner");
+  const stats = $("locateStats");
+  if (!data) {
+    banner.className = "banner info hidden";
+    stats.classList.add("hidden");
+    return;
+  }
+  const meta = STATUS_META[data.status] || { title: "查询结果", cls: "banner info" };
+  stats.classList.remove("hidden");
+  banner.className = meta.cls;
+  let html = "<b>" + meta.title + "</b>" + esc(data.status_text || data.reason || "");
+  html += "<br>MAC <code>" + esc(data.mac || "") + "</code>　·　待查 VLAN <code>" + esc(data.vlan ?? "") +
+    "</code>" + (data.rebind_detected
+      ? "　·　<span style='font-weight:700'>查询途中 FDB 归属由 FDB " + esc(data.vlan_fdb_before) +
+        " 改为 FDB " + esc(data.vlan_fdb_after) + "，受影响结果已重新核实</span>"
+      : "");
+  banner.innerHTML = html;
+
+  const m = data.meta || {};
+  $("lcRequests").textContent = m.requests ?? "–";
+  $("lcBulkGet").textContent = (m.bulk_requests ?? 0) + " / " + (m.get_requests ?? 0);
+  $("lcFdb").textContent = data.vlan_fdb_after ?? data.vlan_fdb_before ?? "–";
+  $("lcFdbChange").textContent = data.rebind_detected
+    ? ("查询中改绑：FDB " + (data.vlan_fdb_before ?? "?") + " → FDB " + (data.vlan_fdb_after ?? "?"))
+    : "查询前后未变";
+  $("lcElapsed").textContent = (data.elapsed_ms ?? m.elapsed_ms ?? "–") + " ms";
+  $("lcLocId").textContent = "id=" + (data.locate_id || "");
+
+  const body = $("locateBody");
+  if (!(data.groups || []).length) {
+    body.innerHTML = '<div class="empty">' + esc(data.status_text || "没有可展示的定位结果") + "</div>";
+  } else {
+    const parts = [];
+    if (data.shared_vlans && data.shared_vlans.length) {
+      parts.push('<div class="vlan-note">VLAN ' + esc(data.vlan) + " 与 VLAN " +
+        esc(data.shared_vlans.join("、")) +
+        " 共用一张 FDB：学习记录只能定位到该 FDB，<b>无法确认终端具体在哪个 VLAN</b>。</div>");
+    }
+    parts.push('<div class="summary-list">' + data.groups.map(g => {
+      const rows = g.rows.map(r => {
+        let main = "—";
+        if (r.status === "located") {
+          main = "<div class='port-main'>" + esc(r.if_name || ("ifIndex " + r.if_index)) + "</div>" +
+            "<div class='port-sub'>ifIndex " + esc(r.if_index) + " · BRIDGE-MIB 桥端口 " + esc(r.bridge_port) + "</div>";
+        } else if (r.status === "port_unmapped") {
+          main = "<div class='port-main'>桥端口 " + esc(r.bridge_port) + " 无对应 ifIndex</div>";
+        } else {
+          main = "<div class='port-main'>无法定位</div>";
+        }
+        return "<div class='locate-row'>" +
+          "<div class='lr-head'>" + statusBadgeFor(r.status,
+            r.status === "located" ? "已核实" : r.status === "port_unmapped" ? "桥端口对不上" : "无法定位") +
+          "<span class='fdb-chip" + (g.related_to_query ? " related" : "") + "'>FDB " + esc(r.fdb) + "</span></div>" +
+          main +
+          (r.recheck_note ? "<div class='recheck-line'>复核：" + esc(r.recheck_note) + "</div>" : "") +
+          (r.note ? "<div class='row-note'>" + esc(r.note) + "</div>" : "") +
+          "</div>";
+      }).join("");
+      return "<div style='margin-bottom:14px'>" +
+        "<div style='display:flex;align-items:center;gap:8px;margin-bottom:6px'>" +
+        "<span class='fdb-chip" + (g.related_to_query ? " related" : "") + "'>FDB " + esc(g.fdb) +
+        (g.related_to_query ? "（待查 VLAN 使用）" : "（其他 FDB）") + "</span>" +
+        (g.shared ? "<span class='badge unknown'>共用 FDB</span>" : "") + "</div>" +
+        "<div class='vlan-note " + (g.shared ? "" : "single") + "'>" + esc(g.vlan_note) + "</div>" +
+        rows + "</div>";
+    }).join("") + "</div>");
+    body.innerHTML = parts.join("");
+  }
+}
+
+function renderVlanSelect(data) {
+  const sel = $("vlanSelect");
+  const prev = sel.value;
+  if (!data || !data.ok) {
+    sel.innerHTML = '<option value="">（VLAN 列表不可用）</option>';
+    $("vlanHint").textContent = "读取 VLAN 表失败：" + ((data && (data.reason || data.error)) || "未知错误");
+    return;
+  }
+  sel.innerHTML = data.vlans.map(v =>
+    '<option value="' + v.vlan + '">VLAN ' + v.vlan + ' · FDB ' + v.fdb +
+    (v.shared ? " · 共用" : " · 独占") + "</option>").join("");
+  if (prev && data.vlans.some(v => String(v.vlan) === prev)) sel.value = prev;
+  const nShared = data.vlans.filter(v => v.shared).length;
+  $("vlanHint").textContent = "共 " + data.vlans.length + " 个 VLAN；其中 " + nShared +
+    " 个属于共用 FDB（合并展示并注明）。本次读取 VLAN 表请求数：" + (data.meta ? data.meta.requests : "–");
+}
+
+async function loadVlans() {
+  try {
+    renderVlanSelect(await api("/api/vlans"));
+    vlansLoaded = true;
+  } catch (e) {
+    renderVlanSelect(null);
+  }
+}
+
+async function runLocate() {
+  if (locating) return;
+  const mac = ($("macInput").value || "").trim();
+  const vlan = parseInt($("vlanSelect").value, 10);
+  if (!mac) { alert("请先输入终端 MAC"); return; }
+  if (!Number.isInteger(vlan)) { alert("请选择待查 VLAN（可点「刷新 VLAN」重新读取）"); return; }
+  const payload = { mac, vlan };
+  const btn = $("locateBtn");
+  locating = true;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span>查询中…（读取 VLAN 表 / MAC 学习记录）';
+  try {
+    if ($("simRebind").checked) {
+      await api("/api/agent/arm-vlan-rebind", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vlan, fdb: 2, on_bulk: 6 })
+      });
+    }
+    if ($("simRecheckDrop").checked) {
+      await api("/api/agent/arm-recheck-drop", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fdb: 1 })
+      });
+    }
+    const r = await api("/api/locate", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    renderLocate(r);
+    $("simRebind").checked = false;
+    $("simRecheckDrop").checked = false;
+    $("rebindCheckWrap").classList.remove("armed");
+    $("recheckDropWrap").classList.remove("armed");
+    await refreshState();
+    await loadVlans();
+  } catch (e) {
+    $("locateBanner").className = "banner error";
+    $("locateBanner").innerHTML = "<b>❌ 查询失败</b>" + esc(e.message);
+    $("locateBanner").classList.remove("hidden");
+  } finally {
+    locating = false;
+    btn.disabled = false;
+    btn.textContent = "查询端口";
+  }
 }
 
 function renderRun(run, status) {
@@ -514,6 +745,11 @@ async function runInventory() {
 }
 
 $("runBtn").addEventListener("click", runInventory);
+$("locateBtn").addEventListener("click", runLocate);
+$("refreshVlanBtn").addEventListener("click", loadVlans);
+$("simRebind").addEventListener("change", e => $("rebindCheckWrap").classList.toggle("armed", e.target.checked));
+$("simRecheckDrop").addEventListener("change", e => $("recheckDropWrap").classList.toggle("armed", e.target.checked));
+$("macInput").addEventListener("keydown", e => { if (e.key === "Enter") runLocate(); });
 $("applyCapBtn").addEventListener("click", applyCap);
 $("resetAgentBtn").addEventListener("click", async () => {
   if (!confirm("确定把样例交换机复位为基线状态（boots=1、原端口表、上限 1400）？")) return;
@@ -541,6 +777,7 @@ $("simTimeout").addEventListener("change", e => $("timeoutCheckWrap").classList.
 $("capInput").addEventListener("keydown", e => { if (e.key === "Enter") applyCap(); });
 
 refreshState();
+loadVlans();
 setInterval(refreshState, 5000);
 </script>
 </body>

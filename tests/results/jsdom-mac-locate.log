@@ -1,0 +1,26 @@
+  [PASS] 初始：VLAN 下拉包含 5 个 VLAN :: VLAN 100 · FDB 1 · 共用 | VLAN 110 · FDB 1 · 共用 | VLAN 120 · FDB 1 · 共用 | VLAN 200 · FDB 2 · 独占 | VLAN 300 · FDB 3 · 独占
+  [PASS] 初始：共用 VLAN 标注“共用” :: VLAN 100 · FDB 1 · 共用
+  [PASS] 初始：独占 VLAN 标注“独占” 
+  [PASS] 共用：显示共用 FDB 提示且注明无法确认具体 VLAN 
+  [PASS] 共用：FDB 1 端口 GigabitEthernet0/7 
+  [PASS] 共用：FDB 2 端口 GigabitEthernet0/15（各报各的口） 
+  [PASS] 共用：FDB 2 标注“其他 FDB” 
+  [PASS] 共用：显示本次 SNMP 请求数（≥40） :: 51
+  [PASS] 共用：FDB 统计显示 1 :: 1
+  [PASS] 共用：成功横幅 :: ✅ 已定位已定位。MAC 02:11:22:33:44:55　·　待查 VLAN 120
+  [PASS] 改绑：勾选后卡片高亮 
+  [PASS] 改绑：横幅报告 FDB 归属变化 :: ✅ 已定位已定位；查询途中待查 VLAN 120 的 FDB 归属由 FDB 1 改为 FDB 2，受影响的位置已重新核实。MAC 02:11:22:33:44:55　·　待查 VLAN 120　·　查询途中 FDB 归属由 FDB 1 改为 FDB 2，受影响结果已重新核实
+  [PASS] 改绑：统计显示改绑 FDB 1 → FDB 2 :: 查询中改绑：FDB 1 → FDB 2
+  [PASS] 改绑：受影响位置显示复核说明 
+  [PASS] 改绑：复选框自动取消 
+  [PASS] 改绑：卡片高亮移除 
+  [PASS] 复核失败：横幅为部分无法定位 :: ⚠️ 部分无法定位部分无法定位：查询途中待查 VLAN 120 的 FDB 归属（FDB 1 → FDB 2）发生变化，1 条受影响的位置未能重新核实并标记为“无法定位”；其余 1 条已核实的位置照常显示。MAC 02:11:22:33:4
+  [PASS] 复核失败：存在“无法定位”行 
+  [PASS] 复核失败：已核实的 GigabitEthernet0/15 仍显示 
+  [PASS] 复核失败：两个复选框都自动取消 
+  [PASS] VLAN 100：仍显示共用 FDB 提示 
+  [PASS] 回归：盘点页表格 25 行 :: 25
+  [PASS] 回归：本轮请求数已显示 :: 8
+  [PASS] 输入校验：空 MAC 弹出提示 :: 请先输入终端 MAC
+
+JS-DOM SMOKE (MAC locate): failures=0

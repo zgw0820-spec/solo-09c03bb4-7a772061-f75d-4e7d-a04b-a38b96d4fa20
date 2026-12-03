@@ -14,6 +14,13 @@
   1.3.6.1.2.1.2.2.1.1.<i>  ifIndex               INTEGER
   1.3.6.1.2.1.2.2.1.8.<i>  ifOperStatus          INTEGER (1 up / 2 down / ...)
   1.3.6.1.2.1.31.1.1.1.1.<i> ifName              OCTET STRING
+  1.3.6.1.2.1.17.1.4.1.2.<port>   dot1dBasePortIfIndex  INTEGER (BRIDGE-MIB)
+  1.3.6.1.2.1.17.7.1.4.2.1.3.<t>.<vlan> dot1qVlanFdbId Unsigned32 (Q-BRIDGE-MIB 当前 VLAN)
+  1.3.6.1.2.1.17.7.1.2.2.1.2.<fdb>.<MAC 6 字节> dot1qTpFdbPort INTEGER
+   基线数据：VLAN 100/110/120 共用 FDB 1，VLAN 200 独占 FDB 2，VLAN 300 独占 FDB 3；
+   待查 MAC 02:11:22:33:44:55 在 FDB 1（桥端口 7）与 FDB 2（桥端口 15）都有记录；
+   MAC 02:AA:BB:CC:DD:EE 只在 FDB 1 的桥端口 40（无 ifIndex 映射）；
+   另有 420 条无关学习记录，保证真实分页规模；桥端口 1..24 有 ifIndex 映射，端口 40 故意缺失。
 
 控制面（HTTP，默认 9090）：
   GET  /healthz
@@ -21,6 +28,7 @@
   GET  /control/events
   POST /control/config        {"max_response_bytes": 120}
   POST /control/arm-restart    {"on_bulk": 2}   # 第 N 个 GETBULK 到达时重启换表
+  POST /control/arm-vlan-rebind {"vlan": 120, "fdb": 2}  # 下个 GETBULK 到达时改绑 VLAN->FDB（不重启）
   POST /control/fault         {"mode": "blackhole", "seconds": 6}
   POST /control/reset         # 恢复出厂样例表、boots=1、清除故障与武装
 
@@ -46,6 +54,11 @@ OID_SYSDESCR = (1, 3, 6, 1, 2, 1, 1, 1, 0)
 PREFIX_IFINDEX = (1, 3, 6, 1, 2, 1, 2, 2, 1, 1)
 PREFIX_IFOPER = (1, 3, 6, 1, 2, 1, 2, 2, 1, 8)
 PREFIX_IFNAME = (1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 1)
+
+# Q-BRIDGE-MIB / BRIDGE-MIB（MAC 定位场景）
+PREFIX_DOT1D_BASEPORT_IFINDEX = (1, 3, 6, 1, 2, 1, 17, 1, 4, 1, 2)   # dot1dBasePortIfIndex
+PREFIX_DOT1Q_VLAN_FDBID = (1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 2, 1, 3)   # dot1qVlanFdbId
+PREFIX_DOT1Q_TP_FDB_PORT = (1, 3, 6, 1, 2, 1, 17, 7, 1, 2, 2, 1, 2)  # dot1qTpFdbPort
 
 SNMP_VERSION_V2C = 1
 PDU_GET = 0xA0
@@ -218,6 +231,46 @@ def build_snmp_response(community: str, request_id: int, error_status: int,
 # ---------------------------------------------------------------------------
 # 样例交换机状态 + 故障注入
 # ---------------------------------------------------------------------------
+def make_baseline_vlan_map() -> dict:
+    """
+    基线 VLAN -> FDB 归属：
+      FDB 1 由 VLAN 100/110/120 共用（共享一张 FDB，无法仅凭 FDB 区分 VLAN）；
+      FDB 2 只有 VLAN 200；FDB 3 只有 VLAN 300（故意不含待查 MAC）。
+    查询途中可把 VLAN 120 改绑到 FDB 2 或 FDB 3，boots 不变（不是重启）。
+    """
+    return {100: 1, 110: 1, 120: 1, 200: 2, 300: 3}
+
+
+def make_port_ifindex_map() -> dict:
+    """BRIDGE-MIB dot1dBasePortIfIndex：桥端口 1..24 -> ifIndex 1..24。
+    桥端口 40 故意缺失，用于验证“桥端口对不上”。"""
+    return {port: port for port in range(1, 25)}
+
+
+def make_fdb_entries() -> list:
+    """
+    dot1qTpFdbTable 学习记录（dot1qTpFdbPort）：
+      待查 MAC 02:11:22:33:44:55 在 FDB 1（桥端口 7）和 FDB 2（桥端口 15）都有记录，
+      分别对应不同的端口，用来验证“不同 FDB 各报各的口”；
+      另一个 MAC 02:AA:BB:CC:DD:EE 只在 FDB 1 的桥端口 40（该端口无 ifIndex 映射）；
+      另生成 420 条与查询无关的学习记录，制造真实规模的分页翻读。
+    """
+    shared_mac = (0x02, 0x11, 0x22, 0x33, 0x44, 0x55)
+    unmapped_mac = (0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE)
+    entries = [
+        {"fdb": 1, "mac": shared_mac, "port": 7},
+        {"fdb": 2, "mac": shared_mac, "port": 15},
+        {"fdb": 1, "mac": unmapped_mac, "port": 40},
+    ]
+    seq = 0
+    for fdb in (1, 2, 3):
+        for _ in range(140):
+            seq += 1
+            mac = (0x02, 0x00, fdb, (seq >> 16) & 0xFF, (seq >> 8) & 0xFF, seq & 0xFF)
+            entries.append({"fdb": fdb, "mac": mac, "port": (seq % 24) + 1})
+    return entries
+
+
 def make_baseline_table() -> dict:
     """
     基线表（boots=1）：
@@ -257,6 +310,21 @@ class SwitchState:
         self.max_response_bytes = int(
             os.environ.get("AGENT_MAX_RESPONSE_BYTES", "1400")
         )
+        # MAC 定位场景的桥接数据
+        self.vlan_fdb = make_baseline_vlan_map()
+        self.port_ifindex = make_port_ifindex_map()
+        self.fdb_entries = make_fdb_entries()
+        self.vlan_rebind_armed = False
+        self.rebind_vlan = 120
+        self.rebind_fdb = 2
+        self.rebind_on_bulk = 6
+        self.rebind_bulks_seen = 0
+        self.vlan_rebind_count = 0
+        # 复核丢包武装：命中后丢弃一次指定 FDB 的定向 GET（模拟核实不了）
+        self.recheck_drop_fdb = None
+        self.recheck_dropped_total = 0
+        # 每处理一个 GETBULK 递增；改绑武装在“下一个 GETBULK”触发（不重启）
+        self.bulk_seq = 0
         # 重启武装：收到第 trigger_on_bulk 个 GETBULK 时执行重启换表
         self.restart_armed = False
         self.trigger_on_bulk = 2
@@ -295,6 +363,16 @@ class SwitchState:
                 "get_requests_total": self.get_requests_total,
                 "toobig_sent_total": self.toobig_sent_total,
                 "dropped_total": self.dropped_total,
+                "vlan_fdb": {str(k): v for k, v in sorted(self.vlan_fdb.items())},
+                "vlan_rebind_armed": self.vlan_rebind_armed,
+                "rebind_vlan": self.rebind_vlan,
+                "rebind_fdb": self.rebind_fdb,
+                "rebind_on_bulk": self.rebind_on_bulk,
+                "rebind_bulks_seen": self.rebind_bulks_seen,
+                "vlan_rebind_count": self.vlan_rebind_count,
+                "recheck_drop_fdb": self.recheck_drop_fdb,
+                "recheck_dropped_total": self.recheck_dropped_total,
+                "fdb_entries_total": len(self.fdb_entries),
                 "fault_active": now < self.drop_until,
                 "fault_remaining_seconds": max(0.0, round(self.drop_until - now, 2)),
                 "uptime_seconds": round(now - self.boot_time, 1),
@@ -313,6 +391,16 @@ class SwitchState:
             self.trigger_on_bulk = 2
             self.bulks_since_arm = 0
             self.restart_count = 0
+            self.vlan_fdb = make_baseline_vlan_map()
+            self.vlan_rebind_armed = False
+            self.rebind_vlan = 120
+            self.rebind_fdb = 2
+            self.rebind_on_bulk = 6
+            self.rebind_bulks_seen = 0
+            self.vlan_rebind_count = 0
+            self.recheck_drop_fdb = None
+            self.recheck_dropped_total = 0
+            self.bulk_seq = 0
             self.drop_until = 0.0
             self.blackhole_seconds = 0
             self.snmp_requests_total = 0
@@ -331,6 +419,56 @@ class SwitchState:
             self.log(f"control: max_response_bytes -> {cap}")
         return cap
 
+    def arm_vlan_rebind(self, vlan: int, fdb: int, on_bulk: int = 6):
+        with self.lock:
+            self.vlan_rebind_armed = True
+            self.rebind_vlan = int(vlan)
+            self.rebind_fdb = int(fdb)
+            self.rebind_on_bulk = max(1, int(on_bulk))
+            self.rebind_bulks_seen = 0
+            self.log(f"control: arm VLAN {self.rebind_vlan} rebind -> FDB {self.rebind_fdb} "
+                     f"on GETBULK #{self.rebind_on_bulk} (no restart)")
+        return self.snapshot()
+
+    def maybe_rebind_vlan_on_bulk(self) -> bool:
+        """GETBULK 到达时调用：命中则把指定 VLAN 改绑到另一张 FDB（boots 不变）。"""
+        with self.lock:
+            self.bulk_seq += 1
+            if not self.vlan_rebind_armed:
+                return False
+            self.rebind_bulks_seen += 1
+            if self.rebind_bulks_seen < self.rebind_on_bulk:
+                return False
+            self.vlan_rebind_armed = False
+            old_fdb = self.vlan_fdb.get(self.rebind_vlan)
+            self.vlan_fdb[self.rebind_vlan] = self.rebind_fdb
+            self.vlan_rebind_count += 1
+            self.log(f"*** SIMULATED VLAN REBIND (no restart): VLAN {self.rebind_vlan} "
+                     f"FDB {old_fdb} -> {self.rebind_fdb} after bulk #{self.bulk_seq}")
+            return True
+
+    def arm_recheck_drop(self, fdb: int):
+        with self.lock:
+            self.recheck_drop_fdb = int(fdb)
+            self.log(f"control: arm drop-next-recheck-GET for FDB {self.recheck_drop_fdb}")
+        return self.snapshot()
+
+    def maybe_drop_recheck_get(self, oid) -> bool:
+        """命中指定 FDB 的 dot1qTpFdbPort 定向 GET 时丢弃（只丢一次）。"""
+        with self.lock:
+            if self.recheck_drop_fdb is None:
+                return False
+            if oid[:len(PREFIX_DOT1Q_TP_FDB_PORT)] != PREFIX_DOT1Q_TP_FDB_PORT:
+                return False
+            if len(oid) <= len(PREFIX_DOT1Q_TP_FDB_PORT):
+                return False
+            if oid[len(PREFIX_DOT1Q_TP_FDB_PORT)] != self.recheck_drop_fdb:
+                return False
+            self.recheck_drop_fdb = None
+            self.recheck_dropped_total += 1
+            self.log("*** DROPPED recheck GET for FDB (simulated no-response)")
+            return True
+
     def arm_restart(self, on_bulk: int):
         with self.lock:
             self.restart_armed = True
@@ -344,6 +482,13 @@ class SwitchState:
             was_armed = self.restart_armed
             self.restart_armed = False
             self.bulks_since_arm = 0
+            if self.vlan_rebind_armed:
+                self.log("control: VLAN rebind arm cleared (round cleanup)")
+            self.vlan_rebind_armed = False
+            self.rebind_bulks_seen = 0
+            if self.recheck_drop_fdb is not None:
+                self.log("control: recheck-drop arm cleared (round cleanup)")
+            self.recheck_drop_fdb = None
             if was_armed:
                 self.log("control: restart arm cleared (round cleanup)")
         return self.snapshot()
@@ -399,6 +544,20 @@ def build_mib_view() -> list:
                 view.append((PREFIX_IFNAME + (idx,), enc_octet_string(row["name"])))
             if row.get("oper") is not None:
                 view.append((PREFIX_IFOPER + (idx,), enc_integer(row["oper"])))
+
+        # BRIDGE-MIB：桥端口 -> ifIndex
+        for port, ifindex in STATE.port_ifindex.items():
+            view.append((PREFIX_DOT1D_BASEPORT_IFINDEX + (port,), enc_integer(ifindex)))
+
+        # Q-BRIDGE-MIB：VLAN -> FDB 归属（dot1qVlanCurrentTable 的 timeMark 取 0，
+        # 表示“当前有效”的一行；索引为 (timeMark, vlanIndex)）
+        for vlan, fdb in sorted(STATE.vlan_fdb.items()):
+            view.append((PREFIX_DOT1Q_VLAN_FDBID + (0, vlan), enc_integer(fdb)))
+
+        # Q-BRIDGE-MIB：按 FDB 的 MAC 学习记录 dot1qTpFdbPort，索引 (fdbId, MAC 6 字节)
+        for entry in STATE.fdb_entries:
+            oid = PREFIX_DOT1Q_TP_FDB_PORT + (entry["fdb"],) + tuple(entry["mac"])
+            view.append((oid, enc_integer(entry["port"])))
     view.sort(key=lambda item: item[0])
     return view
 
@@ -434,6 +593,10 @@ def handle_snmp_packet(packet: bytes, addr, sock: socket.socket):
 
         with STATE.lock:
             STATE.snmp_requests_total += 1
+
+        if msg["pdu_tag"] == PDU_GET and msg["variables"]:
+            if STATE.maybe_drop_recheck_get(msg["variables"][0]["oid"]):
+                return
 
         if msg["pdu_tag"] == PDU_GET:
             response = handle_get(msg)
@@ -513,6 +676,7 @@ def handle_get_next(msg: dict) -> bytes:
 def handle_get_bulk(msg: dict) -> bytes:
     # 翻页重启注入点：必须在构造回包之前换表，使本页就来自新表
     restarted = STATE.maybe_restart_on_bulk()
+    rebound = STATE.maybe_rebind_vlan_on_bulk()
 
     with STATE.lock:
         STATE.bulk_requests_total += 1
@@ -548,6 +712,7 @@ def handle_get_bulk(msg: dict) -> bytes:
     STATE.log(
         f"GETBULK base={base_desc} nonrep={non_repeaters} maxrep={max_reps} "
         f"-> {len(varbinds)} vbs" + (" [RESTARTED]" if restarted else "")
+        + (" [VLAN-REBIND]" if rebound else "")
     )
 
     response = build_snmp_response(
@@ -630,6 +795,17 @@ class ControlHandler(BaseHTTPRequestHandler):
             on_bulk = int(data.get("on_bulk", 2))
             snap = STATE.arm_restart(on_bulk)
             self._send_json(200, {"ok": True, "armed": True, "state": snap})
+        elif path == "/control/arm-vlan-rebind":
+            vlan = int(data.get("vlan", 120))
+            fdb = int(data.get("fdb", 2))
+            on_bulk = int(data.get("on_bulk", 6))
+            snap = STATE.arm_vlan_rebind(vlan, fdb, on_bulk)
+            self._send_json(200, {"ok": True, "armed": True, "vlan": vlan,
+                                  "fdb": fdb, "on_bulk": on_bulk, "state": snap})
+        elif path == "/control/arm-recheck-drop":
+            fdb = int(data.get("fdb", 1))
+            snap = STATE.arm_recheck_drop(fdb)
+            self._send_json(200, {"ok": True, "armed": True, "fdb": fdb, "state": snap})
         elif path == "/control/disarm":
             snap = STATE.disarm()
             self._send_json(200, {"ok": True, "state": snap})

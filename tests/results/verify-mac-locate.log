@@ -1,0 +1,51 @@
+==============================================================================
+MAC 端口定位 E2E 核验  base=http://127.0.0.1:8000
+==============================================================================
+
+[L1/L2] 共用 FDB 合并说明 + 不同 FDB 各报各的口（VLAN 120）
+  [PASS] L0 HTTP 200 code=200
+  [PASS] L1 查询完成 status=located text=已定位。
+  [PASS] L2 待查 VLAN 120 的 FDB 1 结果含共用 VLAN 100/110/120 并注明无法确认具体 VLAN note=VLAN 100、110、120 共用 FDB 1，学习记录无法确认终端具体在哪个 VLAN（待查 VLAN 120 属于这张共用 FDB）
+  [PASS] L3 共用 FDB 结果只报一个端口（无法区分 VLAN 内部归属） rows=[{'fdb': 1, 'bridge_port': 7, 'if_index': 7, 'if_name': 'GigabitEthernet0/7', 'status': 'located', 'rechecked': False, 'recheck_note': None, 'note': None}]
+  [PASS] L4 FDB 1 报桥端口 7 -> GigabitEthernet0/7 row={'fdb': 1, 'bridge_port': 7, 'if_index': 7, 'if_name': 'GigabitEthernet0/7', 'status': 'located', 'rechecked': False, 'recheck_note': None, 'note': None, 'group_fdb': 1, 'vlans': [100, 110, 120], 'shared': True, 'vlan_note': 'VLAN 100、110、120 共用 FDB 1，学习记录无法确认终端具体在哪个 VLAN（待查 VLAN 120 属于这张共用 FDB）', 'related': True}
+  [PASS] L5 FDB 2 报桥端口 15 -> GigabitEthernet0/15（各报各的口） row={'fdb': 2, 'bridge_port': 15, 'if_index': 15, 'if_name': 'GigabitEthernet0/15', 'status': 'located', 'rechecked': False, 'recheck_note': None, 'note': None, 'group_fdb': 2, 'vlans': [200], 'shared': False, 'vlan_note': '其他 FDB：不在待查 VLAN 120 使用的 FDB 1 中，仅 VLAN 200 使用 FDB 2，可确认终端在 VLAN 200', 'related': False}
+  [PASS] L6 FDB 2 标注为“其他 FDB”（不属于待查 VLAN 120） 
+
+[L7/L8] 请求数：本次实际 SNMP 请求数 = 代理侧计数增量
+  [PASS] L7 页面显示本次请求数（≥ 40，含数百条记录分页） requests=51
+  [PASS] L8 客户端请求数与代理计数一致 client=51 agent_delta=51
+  [PASS] L9 明细包含 VLAN 表前后两次读取与 FDB 表翻页 phases={'vlan_table_before': 1, 'fdb_table': 43, 'port_map': 3, 'ifname': 3, 'vlan_table_after': 1}
+
+[L10] 没有学习记录
+  [PASS] L10 陌生 MAC -> no_record 并说明没有学习记录 status=no_record text=没有学习记录：在 dot1qTpFdbTable 的所有 FDB 中都没有找到 MAC 02:99:88:77:66:55 的学习记录。（待查 VLAN 100 使用 FDB 1）
+
+[L11] 设备没应答
+  [PASS] L11a 控制面可用并已开启丢包 
+  [PASS] L11 丢包窗口内查询 -> device_no_response 且注明设备没应答 status=device_no_response text=设备没应答：SNMP 超时：No SNMP response received before timeout（retries=0，单个请求只发一次）
+
+[L12] 桥端口对不上
+  [PASS] L12 桥端口 40 无 ifIndex -> status=port_unmapped 且不显示端口名 status=port_unmapped row={'fdb': 1, 'bridge_port': 40, 'if_index': None, 'if_name': None, 'status': 'port_unmapped', 'rechecked': False, 'recheck_note': None, 'note': '桥端口 40 在 dot1dBasePortIfIndex 中没有对应 ifIndex，桥端口对不上，无法显示设备端口名', 'group_fdb': 1, 'vlans': [100, 110, 120], 'shared': True, 'vlan_note': 'VLAN 100、110、120 共用 FDB 1，学习记录无法确认终端具体在哪个 VLAN（待查 VLAN 100 属于这张共用 FDB）', 'related': True}
+
+[L13] 查询途中改绑 VLAN（不重启，复核成功）
+  [PASS] L13a 代理确实执行了改绑，且 boots 未变（不是重启） rebind=1 boots=1->1 vlan_fdb={'100': 1, '110': 1, '120': 2, '200': 2, '300': 3}
+  [PASS] L13b 查询结束时检测到 FDB 归属变化 1 -> 2 before=1 after=2
+  [PASS] L13c 改绑后的 FDB 2 位置已重新核实并更新（桥端口 15） row={'fdb': 2, 'bridge_port': 15, 'if_index': 15, 'if_name': 'GigabitEthernet0/15', 'status': 'located', 'rechecked': True, 'recheck_note': 'VLAN 120 查询途中由 FDB 1 改绑到 FDB 2，已用定向 GET 复核 FDB 2 的记录', 'note': None, 'group_fdb': 2, 'vlans': [120, 200], 'shared': True, 'vlan_note': 'VLAN 120、200 共用 FDB 2，学习记录无法确认终端具体在哪个 VLAN（待查 VLAN 120 属于这张共用 FDB）', 'related': True}
+  [PASS] L13d 原 FDB 1 位置也做了定向复核并注明改绑 row={'fdb': 1, 'bridge_port': 7, 'if_index': 7, 'if_name': 'GigabitEthernet0/7', 'status': 'located', 'rechecked': True, 'recheck_note': 'VLAN 120 查询途中由 FDB 1 改绑到 FDB 2，已用定向 GET 复核 FDB 1 的记录', 'note': None, 'group_fdb': 1, 'vlans': [100, 110], 'shared': True, 'vlan_note': '其他 FDB：不在待查 VLAN 120 使用的 FDB 2 中，VLAN 100、110 共用 FDB 1，学习记录无法确认终端具体在哪个 VLAN', 'related': False}
+  [PASS] L13e 结果仍为已定位（复核成功） status=located text=已定位；查询途中待查 VLAN 120 的 FDB 归属由 FDB 1 改为 FDB 2，受影响的位置已重新核实。
+  [PASS] L13f 请求明细含定向复核 GET phases={'vlan_table_before': 1, 'fdb_table': 43, 'port_map': 3, 'ifname': 3, 'vlan_table_after': 1, 'recheck_get': 2}
+
+[L14] 改绑后复核无应答：无法定位 + 其他位置照常显示
+  [PASS] L14a 代理记录到被丢弃的复核 GET recheck_dropped=1
+  [PASS] L14b 整体状态为 partial_unverified status=partial_unverified text=部分无法定位：查询途中待查 VLAN 120 的 FDB 归属（FDB 1 → FDB 2）发生变化，1 条受影响的位置未能重新核实并标记为“无法定位”；其余 1 条已核实的位置照常显示。
+  [PASS] L14c 被波及且复核失败的 FDB 1 标无法定位 row={'fdb': 1, 'bridge_port': 7, 'if_index': 7, 'if_name': 'GigabitEthernet0/7', 'status': 'unverifiable', 'rechecked': True, 'recheck_note': '复核请求未应答（SNMP 超时：No SNMP response received before timeout（retries=0，单个请求只发一次）），无法定位', 'note': None, 'group_fdb': 1, 'vlans': [100, 110], 'shared': True, 'vlan_note': '其他 FDB：不在待查 VLAN 120 使用的 FDB 2 中，VLAN 100、110 共用 FDB 1，学习记录无法确认终端具体在哪个 VLAN', 'related': False}
+  [PASS] L14d 已核实的位置（FDB 2 桥端口 15）照常显示 row={'fdb': 2, 'bridge_port': 15, 'if_index': 15, 'if_name': 'GigabitEthernet0/15', 'status': 'located', 'rechecked': True, 'recheck_note': 'VLAN 120 查询途中由 FDB 1 改绑到 FDB 2，已用定向 GET 复核 FDB 2 的记录', 'note': None, 'group_fdb': 2, 'vlans': [120, 200], 'shared': True, 'vlan_note': 'VLAN 120、200 共用 FDB 2，学习记录无法确认终端具体在哪个 VLAN（待查 VLAN 120 属于这张共用 FDB）', 'related': True}
+
+[L15] 待查 VLAN 的 FDB 无记录、其他 FDB 有记录
+  [PASS] L15 状态 located_other_fdb 且各 FDB 行都给出端口 status=located_other_fdb rows=[{'fdb': 1, 'bridge_port': 7, 'if_index': 7, 'if_name': 'GigabitEthernet0/7', 'status': 'located', 'rechecked': False, 'recheck_note': None, 'note': None, 'group_fdb': 1, 'vlans': [100, 110, 120], 'shared': True, 'vlan_note': '其他 FDB：不在待查 VLAN 300 使用的 FDB 3 中，VLAN 100、110、120 共用 FDB 1，学习记录无法确认终端具体在哪个 VLAN', 'related': False}, {'fdb': 2, 'bridge_port': 15, 'if_index': 15, 'if_name': 'GigabitEthernet0/15', 'status': 'located', 'rechecked': False, 'recheck_note': None, 'note': None, 'group_fdb': 2, 'vlans': [200], 'shared': False, 'vlan_note': '其他 FDB：不在待查 VLAN 300 使用的 FDB 3 中，仅 VLAN 200 使用 FDB 2，可确认终端在 VLAN 200', 'related': False}]
+
+[L16] 输入校验
+  [PASS] L16 非法 MAC -> HTTP 422 且给出格式提示 code=422 resp={'ok': False, 'status': 'bad_mac', 'reason': "MAC 格式不正确：'NOT-A-MAC'（应为 6 组十六进制，如 AA:BB:CC:DD:EE:FF）", 'locate_id': '2cc4ee432a9a'}
+
+==============================================================================
+核验结果：PASS=26  FAIL=0
+==============================================================================

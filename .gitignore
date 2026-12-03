@@ -9,6 +9,7 @@ venv/
 # 本地运行数据与日志
 .runtime-data/
 *.log
+!tests/results/*.log
 /tmp/
 
 # OS / 编辑器

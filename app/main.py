@@ -28,14 +28,15 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from snmp_poller import PollError, align_rows, run_inventory
+from mac_locator import list_vlans, lookup_mac, parse_mac as parse_mac_text
+from snmp_poller import align_rows, run_inventory
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -162,6 +163,21 @@ class CapRequest(BaseModel):
     max_response_bytes: int = Field(ge=32, le=65535)
 
 
+class LocateRequest(BaseModel):
+    mac: str = Field(min_length=1, max_length=32)
+    vlan: int = Field(ge=1, le=4094)
+
+
+class RebindArmRequest(BaseModel):
+    vlan: int = Field(default=120, ge=1, le=4094)
+    fdb: int = Field(default=2, ge=1, le=1_000_000)
+    on_bulk: int = Field(default=6, ge=1, le=200)
+
+
+class RecheckDropRequest(BaseModel):
+    fdb: int = Field(default=1, ge=1, le=1_000_000)
+
+
 # ---------------------------------------------------------------------------
 # 页面与健康检查
 # ---------------------------------------------------------------------------
@@ -222,6 +238,26 @@ def set_cap(req: CapRequest):
         return JSONResponse(status_code=502, content={"ok": False, "error": str(exc)})
 
 
+@app.post("/api/agent/arm-vlan-rebind")
+def arm_vlan_rebind(req: RebindArmRequest):
+    try:
+        resp = control_request("POST", "/control/arm-vlan-rebind",
+                               {"vlan": req.vlan, "fdb": req.fdb,
+                                "on_bulk": req.on_bulk})
+        return {"ok": True, "agent": resp}
+    except RuntimeError as exc:
+        return JSONResponse(status_code=502, content={"ok": False, "error": str(exc)})
+
+
+@app.post("/api/agent/arm-recheck-drop")
+def arm_recheck_drop(req: RecheckDropRequest):
+    try:
+        resp = control_request("POST", "/control/arm-recheck-drop", {"fdb": req.fdb})
+        return {"ok": True, "agent": resp}
+    except RuntimeError as exc:
+        return JSONResponse(status_code=502, content={"ok": False, "error": str(exc)})
+
+
 @app.post("/api/agent/reset")
 def reset_agent():
     try:
@@ -229,6 +265,79 @@ def reset_agent():
         return {"ok": True, "agent": resp}
     except RuntimeError as exc:
         return JSONResponse(status_code=502, content={"ok": False, "error": str(exc)})
+
+
+# ---------------------------------------------------------------------------
+# MAC 端口定位
+# ---------------------------------------------------------------------------
+LOCATE_LOCK = threading.Lock()
+
+
+@app.get("/api/vlans")
+def get_vlans():
+    """读取 Q-BRIDGE 当前 VLAN 表，供页面“待查 VLAN”下拉框使用。"""
+    try:
+        result = list_vlans(
+            host=AGENT_HOST, port=AGENT_SNMP_PORT, community=SNMP_COMMUNITY,
+            timeout=SNMP_TIMEOUT, initial_reps=SNMP_INITIAL_REPS,
+        )
+    except Exception as exc:  # 防御：不得因异常返回 500
+        return JSONResponse(status_code=502, content={
+            "ok": False, "vlans": [], "reason": f"读取 VLAN 表失败：{exc}",
+        })
+    if not result.get("ok"):
+        return JSONResponse(status_code=502, content=result)
+    return result
+
+
+@app.post("/api/locate")
+def locate_mac_api(req: LocateRequest):
+    if not LOCATE_LOCK.acquire(blocking=False):
+        return JSONResponse(
+            status_code=409,
+            content={"ok": False, "reason": "已有一次 MAC 定位正在执行，请稍候"},
+        )
+    loc_id = uuid.uuid4().hex[:12]
+    started_at = time.strftime("%Y-%m-%d %H:%M:%S")
+    started_mono = time.monotonic()
+    try:
+        try:
+            parse_mac_text(req.mac)
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={
+                "ok": False, "status": "bad_mac", "reason": str(exc),
+                "locate_id": loc_id,
+            })
+        result = lookup_mac(
+            host=AGENT_HOST, port=AGENT_SNMP_PORT, community=SNMP_COMMUNITY,
+            timeout=SNMP_TIMEOUT, initial_reps=SNMP_INITIAL_REPS,
+            mac_text=req.mac, vlan=req.vlan,
+        )
+        payload = {
+            "ok": result.ok,
+            "locate_id": loc_id,
+            "started_at": started_at,
+            "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "status": result.status,
+            "status_text": result.status_text,
+            "error_kind": result.error_kind,
+            "reason": result.reason,
+            "mac": result.mac,
+            "vlan": result.vlan,
+            "vlan_fdb_before": result.vlan_fdb_before,
+            "vlan_fdb_after": result.vlan_fdb_after,
+            "rebind_detected": result.rebind_detected,
+            "affected_fdbs": result.affected_fdbs,
+            "shared_vlans": result.shared_vlans,
+            "groups": result.groups,
+            "meta": result.meta(),
+            "elapsed_ms": int((time.monotonic() - started_mono) * 1000),
+        }
+        # 定位失败（无记录/没应答/端口对不上）是业务结论，仍返回 HTTP 200
+        return payload
+    finally:
+        cleanup_agent_faults()
+        LOCATE_LOCK.release()
 
 
 # ---------------------------------------------------------------------------
